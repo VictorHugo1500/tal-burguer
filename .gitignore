@@ -1,0 +1,10 @@
+# sessão do WhatsApp e dados de clientes: NUNCA subir
+.wa/
+.wwebjs_cache/
+respondidos.json
+pedidos.txt
+ultimo_pedido.txt
+log.txt
+node_modules/
+__pycache__/
+cloudflared.exe
