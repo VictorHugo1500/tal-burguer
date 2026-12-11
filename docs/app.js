@@ -69,6 +69,7 @@ async function gerarLink(d, k, nsu, pc) {
   body.customer = { name: d.nome };
   if (/^\d{10,11}$/.test(fone)) body.customer.phone_number = '+55' + fone;
   if (pc) body.webhook_url = pc + '/pago';
+  body.address = { street: d.rua, neighborhood: d.bairro, city: d.cidade, state: 'SC', complement: d.ref };
   try {
     const r = await comTempo('https://api.checkout.infinitepay.io/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 10000);
     const j = await r.json();
@@ -79,6 +80,13 @@ async function gerarLink(d, k, nsu, pc) {
 }
 
 // ---------- confirmar ----------
+const zapLink = txt => `https://wa.me/${CFG.whatsapp}?text=${encodeURIComponent(txt)}`;
+const tela = (tit, txt, btns = '', obs = '') => {
+  $('form').style.display = $('rodape').style.display = 'none'; $('fim').style.display = 'block'; scrollTo(0, 0);
+  $('fimTit').textContent = tit; $('fimTxt').innerHTML = txt; $('fimBtns').innerHTML = btns; $('fimObs').textContent = obs;
+};
+const voltar = () => { $('enviar').disabled = false; $('enviar').textContent = 'CONFIRMAR PEDIDO'; };
+
 $('enviar').onclick = async () => {
   const d = dados();
   if (!Object.values(qtd).some(v => v > 0) && !(cupom && brinde)) return $('erro').textContent = 'Escolha pelo menos 1 item';
@@ -89,43 +97,55 @@ $('enviar').onclick = async () => {
   try {
     d.nsu = 'TB' + Date.now().toString(36).toUpperCase();
     const pc = await acharPC();
-    d.link = CFG.online.includes(d.pag) ? await gerarLink(d, k, d.nsu, pc) : '';
+    if (CFG.online.includes(d.pag)) {
+      d.link = await gerarLink(d, k, d.nsu, pc);
+      if (!d.link) { $('erro').textContent = 'Não conseguimos abrir o pagamento online agora. Escolha outra forma de pagamento ou tente de novo.'; return voltar(); }
+      // o PC só GUARDA o pedido (sem alarme). Ele só vira pedido depois que o pagamento for confirmado.
+      if (pc) { const r = await comTempo(pc + '/pedido', { method: 'POST', body: JSON.stringify(d) }, 10000).then(r => r.json()).catch(() => ({})); if (r.erro) throw r.erro; }
+      localStorage.setItem('tal_pendente', JSON.stringify(d));
+      $('enviar').textContent = 'ABRINDO PAGAMENTO...';
+      return location.href = d.link;
+    }
+    // pagamento na entrega: manda já
     let n = 0;
     if (pc) {
-      try { const r = await comTempo(pc + '/pedido', { method: 'POST', body: JSON.stringify(d) }, 10000), j = await r.json(); if (!j.ok) throw j.erro; n = j.n; }
-      catch (e) { if (typeof e === 'string') throw e; } // erro de validação: mostra; PC caiu: segue pelo WhatsApp
+      try { const j = await comTempo(pc + '/pedido', { method: 'POST', body: JSON.stringify(d) }, 10000).then(r => r.json()); if (!j.ok) throw j.erro; n = j.n; }
+      catch (e) { if (typeof e === 'string') throw e; } // erro de validação: mostra. PC caiu: segue pelo WhatsApp
     }
-    localStorage.setItem('tal_ultimo', JSON.stringify({ n, nsu: d.nsu, total: k.total }));
-    if (n && d.link) return location.href = d.link; // pedido já chegou na loja: vai direto pagar
-    fim(n, d, k);
-  } catch (e) { $('erro').textContent = 'Erro: ' + e; $('enviar').disabled = false; $('enviar').textContent = 'CONFIRMAR PEDIDO'; }
+    if (n) tela('✅ Pedido enviado!', `Pedido Nº <b>${n}</b> · Total <b>${R(k.total)}</b>`, '', 'Já estamos preparando. Qualquer dúvida, chame no WhatsApp.');
+    else tela('📲 Falta só 1 passo!', `Total <b>${R(k.total)}</b><br>Toque no botão abaixo para mandar o pedido no nosso WhatsApp.`,
+      `<a class="btn zap" target="_blank" href="${zapLink('🍔 *PEDIDO PELO SITE*\n\n' + textoPedido('PEDIDO ' + d.nsu, d, k))}">Enviar pedido no WhatsApp</a>`,
+      'Seu pedido só chega até nós depois que você enviar a mensagem no WhatsApp.');
+  } catch (e) { $('erro').textContent = 'Erro: ' + e; voltar(); }
 };
 
-function fim(n, d, k) {
-  $('form').style.display = $('rodape').style.display = 'none'; $('fim').style.display = 'block'; scrollTo(0, 0);
-  const online = CFG.online.includes(d.pag);
-  let btns = '';
-  if (n) {
-    $('fimTxt').innerHTML = `Pedido Nº <b>${n}</b> · Total <b>${R(k.total)}</b>` + (d.pag === 'pix' ? `<br><br>Chave Pix (celular): <b>${CFG.pix}</b>` : '');
-  } else {
-    $('fimTit').textContent = '📲 Falta só 1 passo!';
-    $('fimObs').textContent = 'Seu pedido só chega até nós depois que você enviar a mensagem no WhatsApp.';
-    $('fimTxt').innerHTML = `Total <b>${R(k.total)}</b><br>Toque no botão abaixo para mandar o pedido no nosso WhatsApp.`;
-    let txt = '🍔 *PEDIDO PELO SITE*\n\n' + textoPedido('PEDIDO ' + d.nsu, d, k);
-    if (online && !d.link && d.pag === 'pix') txt += '\n\nVou pagar no Pix (chave ' + CFG.pix + ') e mando o comprovante.';
-    btns += `<a class="btn zap" target="_blank" href="https://wa.me/${CFG.whatsapp}?text=${encodeURIComponent(txt)}">${d.link ? '1. ' : ''}Enviar pedido no WhatsApp</a>`;
-    if (!d.link && d.pag === 'pix') $('fimTxt').innerHTML += `<br><br>Chave Pix (celular): <b>${CFG.pix}</b>`;
+// ---------- voltou da InfinitePay: confere o pagamento e SÓ ENTÃO manda o pedido ----------
+async function voltouDoPagamento() {
+  const d = JSON.parse(localStorage.getItem('tal_pendente') || 'null');
+  const ret = { order_nsu: params.get('order_nsu') || (d && d.nsu), transaction_nsu: params.get('transaction_nsu'), slug: params.get('slug'), receipt_url: params.get('receipt_url') };
+  tela('⏳ Conferindo pagamento...', 'Só um instante, não feche esta página.');
+  const feito = JSON.parse(localStorage.getItem('tal_feito') || '{}');
+  if (feito.nsu && feito.nsu === ret.order_nsu) return tela('✅ Pago e pedido enviado!', `Pedido Nº <b>${feito.n}</b> · Total <b>${R(feito.total)}</b>`, '', 'Já estamos preparando. Qualquer dúvida, chame no WhatsApp.');
+  if (!d || d.nsu !== ret.order_nsu) return tela('Pagamento recebido', 'Não encontramos os dados do pedido neste aparelho.', `<a class="btn zap" target="_blank" href="${zapLink('Olá! Paguei o pedido ' + (ret.order_nsu || '') + ' pelo site.' + (ret.receipt_url ? '\nComprovante: ' + ret.receipt_url : ''))}">Falar com a loja no WhatsApp</a>`);
+  const k = calcularPedido(d);
+  const pc = await acharPC();
+  if (pc) {
+    const j = await comTempo(pc + '/confirmar', { method: 'POST', body: JSON.stringify({ ...ret, pedido: d }) }, 20000).then(r => r.json()).catch(() => null);
+    if (j && j.ok) { localStorage.removeItem('tal_pendente'); localStorage.setItem('tal_feito', JSON.stringify({ nsu: d.nsu, n: j.n, total: k.total })); return tela('✅ Pago e pedido enviado!', `Pedido Nº <b>${j.n}</b> · Total <b>${R(k.total)}</b>`, '', 'Já estamos preparando. Qualquer dúvida, chame no WhatsApp.'); }
+    if (j && !j.ok) return naoPago(d, ret, j.erro);
   }
-  if (d.link) btns += `<a class="btn pay" href="${d.link}">${n ? '' : '2. '}Pagar agora (Pix ou cartão)</a>`;
-  $('fimBtns').innerHTML = btns;
+  // PC desligado: confere direto na InfinitePay e manda pelo WhatsApp
+  const ck = await comTempo('https://api.checkout.infinitepay.io/payment_check', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ handle: CFG.infinitepay, order_nsu: ret.order_nsu, transaction_nsu: ret.transaction_nsu, slug: ret.slug }) }, 15000).then(r => r.json()).catch(() => ({}));
+  if (!ck.success || !ck.paid) return naoPago(d, ret);
+  d.pago = `JÁ PAGO ✅ ${R(ck.paid_amount / 100)} no ${ck.capture_method === 'pix' ? 'Pix' : 'cartão de crédito'}` + (ret.receipt_url ? '\nComprovante: ' + ret.receipt_url : '');
+  tela('✅ Pagamento confirmado!', `Total <b>${R(k.total)}</b><br>Agora toque no botão para mandar o pedido no nosso WhatsApp.`,
+    `<a class="btn zap" target="_blank" href="${zapLink('🍔 *PEDIDO PELO SITE*\n\n' + textoPedido('PEDIDO ' + d.nsu, d, k))}">Enviar pedido no WhatsApp</a>`,
+    'Seu pedido só chega até nós depois que você enviar a mensagem no WhatsApp.');
 }
-
-// ---------- voltou da InfinitePay ----------
-if (params.get('pago') || params.get('order_nsu')) {
-  const u = JSON.parse(localStorage.getItem('tal_ultimo') || '{}');
-  $('form').style.display = $('rodape').style.display = 'none'; $('fim').style.display = 'block';
-  $('fimTit').textContent = '✅ Pagamento concluído!';
-  $('fimTxt').innerHTML = (u.n ? `Pedido Nº <b>${u.n}</b>` : 'Pedido <b>' + (params.get('order_nsu') || u.nsu || '') + '</b>') + (u.total ? ` · Total <b>${R(u.total)}</b>` : '');
-  const rec = params.get('receipt_url');
-  if (rec && /^https:\/\//.test(rec)) $('fimBtns').innerHTML = `<a class="btn pay" target="_blank" href="${rec.replace(/"/g, '')}">Ver comprovante</a>`;
+function naoPago(d, ret, erro) {
+  tela('⚠️ Pagamento não confirmado', (erro ? erro + '<br>' : '') + 'Se você já pagou, aguarde 1 minuto e toque em "Conferir de novo".',
+    `<a class="btn pay" href="${location.href}">Conferir de novo</a>` + (d.link ? `<a class="btn pay" href="${d.link}">Voltar para o pagamento</a>` : '') +
+    `<a class="btn zap" target="_blank" href="${zapLink('Olá! Tive problema no pagamento do pedido ' + d.nsu + ' pelo site.')}">Falar com a loja no WhatsApp</a>`);
 }
+if (params.get('pago') || params.get('order_nsu')) voltouDoPagamento();

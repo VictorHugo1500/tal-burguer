@@ -22,7 +22,14 @@ var CFG = {
   bairrosPerto: ['Carijós', 'Nações', 'Centro'], // Indaial: frete 5
   fretePerto: 5,
   cupons: ['TALCOMBO'], // dá 1 Guaraná lata grátis
-  pagamentos: { pix: 'Pix (pagar agora)', cartao_online: 'Cartão de crédito online', dinheiro: 'Dinheiro na entrega', cartao_entrega: 'Cartão na entrega (aproximação)' },
+  // Online (InfinitePay) aceita Pix e cartão de CRÉDITO. Débito só na entrega, na maquininha.
+  pagamentos: {
+    pix: 'Pix (pagar agora pelo site)',
+    cartao_online: 'Cartão de crédito (pagar agora pelo site)',
+    debito_entrega: 'Cartão de débito na entrega',
+    credito_entrega: 'Cartão de crédito na entrega',
+    dinheiro: 'Dinheiro na entrega',
+  },
   online: ['pix', 'cartao_online'], // estes geram link de pagamento da InfinitePay
 };
 
@@ -53,8 +60,9 @@ function textoPedido(titulo, p, c) {
   if (c.desconto) L.push('Cupom: -' + reais(c.desconto));
   L.push('Entrega: ' + reais(c.frete), '', 'TOTAL: ' + reais(c.total), 'PAGAMENTO: ' + CFG.pagamentos[p.pag]);
   if (p.pag === 'dinheiro') L.push(p.troco ? 'LEVAR TROCO PARA ' + reais(+p.troco) + '  (troco = ' + reais(+p.troco - c.total) + ')' : 'NÃO PRECISA DE TROCO');
-  if (p.pag === 'cartao_entrega') L.push('LEVAR A MAQUININHA');
-  if (CFG.online.indexOf(p.pag) >= 0) L.push(p.link ? 'LINK INFINITEPAY GERADO: CONFERIR SE O PAGAMENTO CAIU' : (p.pag === 'pix' ? 'CONFERIR SE O PIX CAIU ANTES DE ENVIAR' : 'MANDAR LINK DE PAGAMENTO PRO CLIENTE'));
+  if (p.pag === 'debito_entrega' || p.pag === 'cartao_entrega') L.push('LEVAR A MAQUININHA (DÉBITO)');
+  if (p.pag === 'credito_entrega') L.push('LEVAR A MAQUININHA (CRÉDITO)');
+  if (CFG.online.indexOf(p.pag) >= 0) L.push(p.pago ? p.pago : (p.pag === 'pix' ? 'CONFERIR SE O PIX CAIU ANTES DE ENVIAR' : 'MANDAR LINK DE PAGAMENTO PRO CLIENTE'));
   if (p.nsu) L.push('Código: ' + p.nsu);
   return L.join('\n');
 }

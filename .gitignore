@@ -8,3 +8,5 @@ log.txt
 node_modules/
 __pycache__/
 cloudflared.exe
+pendentes.json
+feitos.json
