@@ -64,7 +64,7 @@ try {
   });
   zap.initialize().catch(e => console.log('WhatsApp falhou:', e.message));
 } catch (e) { console.log('Robô do WhatsApp desligado:', e.message); }
-const avisarLuana = txt => zapOk && zap.getNumberId(CFG.avisar).then(id => zap.sendMessage(id ? id._serialized : CFG.avisar + '@c.us', txt)).catch(e => console.log('Não consegui avisar a Luana:', e.message));
+const avisarLuana = txt => zapOk && [].concat(CFG.avisar).forEach(num => zap.getNumberId(num).then(id => zap.sendMessage(id ? id._serialized : num + '@c.us', txt)).catch(e => console.log('Não consegui avisar ' + num + ':', e.message)));
 
 // ---------- pedido confirmado: alarme + Luana + cliente ----------
 function registrar(p) {
@@ -142,7 +142,7 @@ http.createServer((req, res) => {
   const f = path.join(SITE, path.normalize(url.pathname === '/' ? 'index.html' : url.pathname).replace(/^(\.\.[\\/])+/, ''));
   if (!f.startsWith(SITE)) { res.writeHead(403); return res.end(); }
   fs.readFile(f, (e, d) => { if (e) { res.writeHead(404); return res.end('404'); } res.writeHead(200, { 'Content-Type': TIPOS[path.extname(f)] || 'application/octet-stream', ...CORS }); res.end(d); });
-}).listen(8080, () => console.log('Site rodando em http://localhost:8080'));
+}).listen(+process.env.PORTA || 8080, () => console.log('Site rodando em http://localhost:' + (+process.env.PORTA || 8080)));
 
 // limpa pedidos que nunca foram pagos (mais de 1 dia)
 setInterval(() => { for (const k in pendentes) if (Date.now() - pendentes[k].criado > 864e5) delete pendentes[k]; salvarJSON('pendentes.json', pendentes); }, 3600e3);

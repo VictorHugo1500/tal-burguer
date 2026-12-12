@@ -1,6 +1,6 @@
 // Tal Burguer: site de pedidos (funciona no GitHub Pages e no PC)
 const $ = id => document.getElementById(id), R = reais, qtd = {};
-let cupom = false, brinde = false;
+let cupom = false;
 const params = new URLSearchParams(location.search);
 const c = params.get('c') || '';
 if (c && c.endsWith('@c.us')) $('tel').value = c.split('@')[0].replace(/^55/, '');
@@ -10,7 +10,7 @@ function card(i, foto) {
   return `<div class="item">${foto ? `<img src="${i.img}" alt="">` : ''}<div class="i"><b>${i.nome}</b>${i.desc ? `<small>${i.desc}</small>` : ''}<span class="preco">${R(i.preco)}</span></div><div class="q"><button data-id="${i.id}" data-d="-1">−</button><span id="q_${i.id}">0</span><button data-id="${i.id}" data-d="1">+</button></div></div>`;
 }
 $('lanches').innerHTML = CFG.lanches.map(i => card(i, 1)).join('');
-$('bebidas').innerHTML = CFG.bebidas.map(i => card(i, 0)).join('') + '<div id="brindeBox"></div>';
+$('bebidas').innerHTML = CFG.bebidas.map(i => card(i, 0)).join('');
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-d]'); if (!b) return;
   const id = b.dataset.id; qtd[id] = Math.max(0, (qtd[id] || 0) + +b.dataset.d); $('q_' + id).textContent = qtd[id]; calc();
@@ -29,16 +29,18 @@ const pag = () => (document.querySelector('[name=pag]:checked') || {}).value;
 $('pags').onchange = () => { const p = pag(); $('trocoBox').style.display = p === 'dinheiro' ? 'block' : 'none'; $('pixBox').style.display = CFG.online.includes(p) ? 'block' : 'none'; };
 const bairroVal = () => { const s = $('bairro'); if (!s) return ''; return s.value === 'outro' ? $('bairroOutro').value.trim() : s.value; };
 $('aplicar').onclick = () => {
-  cupom = CFG.cupons.includes($('cupom').value.toUpperCase().replace(/[#\s]/g, ''));
-  $('cupomMsg').className = 'msg ' + (cupom ? 'ok' : 'err');
-  $('cupomMsg').textContent = cupom ? '✅ Cupom aplicado: 1 Guaraná Lata GRÁTIS!' : 'Cupom inválido';
+  cupom = cupomValido($('cupom').value);
+  if (!cupom) { $('cupomMsg').className = 'msg err'; $('cupomMsg').textContent = 'Cupom inválido'; }
   calc();
 };
-const dados = () => ({ itens: qtd, cupom: cupom ? $('cupom').value : '', brinde, nome: $('nome').value.trim(), tel: $('tel').value.trim(), cidade: $('cidade').value, bairro: bairroVal(), rua: $('rua').value.trim(), ref: $('ref').value.trim(), obs: $('obs').value.trim(), pag: pag(), troco: $('troco').value, c });
+const dados = () => ({ itens: qtd, cupom: cupom ? $('cupom').value : '', nome: $('nome').value.trim(), tel: $('tel').value.trim(), cidade: $('cidade').value, bairro: bairroVal(), rua: $('rua').value.trim(), ref: $('ref').value.trim(), obs: $('obs').value.trim(), pag: pag(), troco: $('troco').value, c });
 function calc() {
-  $('brindeBox').innerHTML = cupom && !qtd.guarana ? `<label class="op"><input type="checkbox" id="brinde" ${brinde ? 'checked' : ''}> 🎁 Incluir meu Guaraná Lata GRÁTIS (cupom)</label>` : '';
-  if ($('brinde')) $('brinde').onchange = e => { brinde = e.target.checked; calc(); };
-  const k = calcularPedido(dados());
+  const k = calcularPedido(dados()), cp = CFG.cupom;
+  if (cupom) {
+    $('cupomMsg').className = 'msg ok';
+    $('cupomMsg').textContent = k.desconto ? `✅ Cupom aplicado: ${R(k.desconto)} de desconto!` + (k.lanches % cp.cadaLanches ? '' : ` Mais ${cp.cadaLanches} lanches = mais ${R(cp.desconto)}.`)
+      : `✅ Cupom válido: peça ${cp.cadaLanches} lanches para ganhar ${R(cp.desconto)} de desconto.`;
+  }
   $('vSub').textContent = R(k.subtotal); $('lDesc').style.display = k.desconto ? 'flex' : 'none'; $('vDesc').textContent = '-' + R(k.desconto);
   $('vFrete').textContent = k.frete === undefined ? 'escolha a cidade' : R(k.frete); $('vTot').textContent = R(k.total);
 }
@@ -59,9 +61,15 @@ async function acharPC() {
 // ---------- link de pagamento InfinitePay ----------
 async function gerarLink(d, k, nsu, pc) {
   const items = [];
+  // desconto do cupom sai do preço dos lanches (a InfinitePay não aceita item negativo)
+  let resto = Math.round(k.desconto * 100);
   for (const [id, q] of Object.entries(k.qtd)) {
-    const n = id === 'guarana' && k.desconto ? q - 1 : q; // guaraná grátis do cupom não é cobrado
-    if (n > 0) items.push({ description: k.ITENS[id].nome, quantity: n, price: Math.round(k.ITENS[id].preco * 100) });
+    const cheio = Math.round(k.ITENS[id].preco * 100), lanche = CFG.lanches.some(l => l.id === id);
+    for (let u = 0; u < q; u++) {
+      const corte = lanche ? Math.min(resto, Math.round(CFG.cupom.desconto / CFG.cupom.cadaLanches * 100), cheio - 100) : 0; resto -= corte;
+      const desc = k.ITENS[id].nome + (corte ? ' (com cupom)' : ''), igual = items.find(i => i.description === desc && i.price === cheio - corte);
+      if (igual) igual.quantity++; else items.push({ description: desc, quantity: 1, price: cheio - corte });
+    }
   }
   items.push({ description: 'Taxa de entrega', quantity: 1, price: Math.round(k.frete * 100) });
   const body = { handle: CFG.infinitepay, items, order_nsu: nsu, redirect_url: location.origin + location.pathname + '?pago=1' };
@@ -89,7 +97,7 @@ const voltar = () => { $('enviar').disabled = false; $('enviar').textContent = '
 
 $('enviar').onclick = async () => {
   const d = dados();
-  if (!Object.values(qtd).some(v => v > 0) && !(cupom && brinde)) return $('erro').textContent = 'Escolha pelo menos 1 item';
+  if (!Object.values(qtd).some(v => v > 0)) return $('erro').textContent = 'Escolha pelo menos 1 item';
   for (const [k, n] of [['nome', 'seu nome'], ['tel', 'seu WhatsApp'], ['cidade', 'a cidade'], ['bairro', 'o bairro'], ['rua', 'rua e número'], ['pag', 'a forma de pagamento']])
     if (!d[k]) return $('erro').textContent = 'Falta preencher: ' + n;
   const k = calcularPedido(d);
